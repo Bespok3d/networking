@@ -94,7 +94,9 @@ grep -q -- "--socket=$HOME_DIR/tailscaled.sock" "$WORK/tailscale-invoked" \
 grep -q -- "--auth-key=tskey-auth-testonly-000000000000" "$WORK/tailscale-invoked" \
   || fail "tailscale up was not called with the key read from its rendered file"
 [ -f "$WORK/tailscaled-pid" ] || fail "tailscaled was never started"
-[ -f "$HOME_DIR/joined" ] || fail "a successful join did not record that this printer has joined"
+# ts-run records the join only after `tailscale up` returns, which can land after the stub's own
+# record above, so wait for it instead of checking it once.
+wait_for "$HOME_DIR/joined"
 
 kill -TERM "$RUN_PID"
 wait "$RUN_PID" 2>/dev/null || true
