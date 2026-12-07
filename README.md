@@ -33,7 +33,7 @@ raw command; the printer-side adapter realizes it.
 
 ## Building
 
-Builds run through the shared `Bespok3d/b3-builder` tool; `--bake` performs each plugin's declared
+Builds run through the shared `@bespok3d/builder` tool; `--bake` performs each plugin's declared
 bake step (from its manifest) before packing:
 
 - `tun-module` cross-builds `tun.ko` in Docker against the U1's exact kernel (the `toolchain/`
@@ -45,8 +45,8 @@ bake step (from its manifest) before packing:
   `tailscaled` and `tailscale` binaries; nothing is compiled.
 
 ```sh
-npm install github:Bespok3d/b3-builder
-npx b3-builder build --source ./tun-module --atom-repo Bespok3d/networking --bake
+npm install -g @bespok3d/builder
+b3-builder build --source ./tun-module --atom-repo Bespok3d/networking --bake
 # -> dist/tun-module-<version>.b3 + dist/tun-module.atom.json
 ```
 
