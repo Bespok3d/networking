@@ -34,7 +34,7 @@ traffic.
 
 - `tailscaled`, Tailscale's backend, run as a managed service against a real kernel `tailscale0`
   TUN interface.
-- `tailscale`, Tailscale's CLI, used only by `ts-run` to join.
+- `tailscale`, Tailscale's CLI, joins the tailnet and applies optional SSH and HTTPS settings.
 - `ts-run`, a small wrapper this plugin ships: it starts `tailscaled`, waits for its control
   socket, then runs `tailscale up --auth-key=...` once to join, then tracks `tailscaled` so the
   printer's service supervisor can stop it cleanly (and clean up its netfilter state on stop, the
@@ -61,6 +61,30 @@ list. Moonraker is restarted once on install so the change takes effect.
 If you prefer not to trust the tailnet range implicitly, you can still log in with a Moonraker user
 or API key instead; that path keeps working regardless.
 
+## Hostname, SSH, and HTTPS
+
+Set these options in the plugin's **Config** tab and apply them to restart Tailscale. They are
+stored per printer. SSH and HTTPS are off by default.
+
+- **Tailscale hostname** defaults to `bespok3d-printer`. Use up to 63 lowercase letters, digits,
+  and hyphens, with a letter or digit at each end. An empty or invalid value falls back to the
+  default. Tailscale uses this hostname for MagicDNS if the machine name is set to auto-generate
+  from the hostname in the admin console. A name assigned manually there takes precedence.
+- **Tailscale SSH** runs Tailscale's own SSH server on the printer's tailnet IP. Your
+  [tailnet access policy](https://tailscale.com/docs/features/tailscale-ssh) must allow both network
+  access to port 22 and SSH access to the intended printer account. Snapmaker's Root Access
+  switch can stay off.
+- **Tailscale HTTPS** uses [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+  to proxy HTTPS on the printer's full MagicDNS name to its web server at `127.0.0.1:80`. This
+  serves the web UI and Moonraker API at the same URL. Enter that HTTPS URL in clients that
+  connect directly to Moonraker. The proxy is available only through the tailnet, subject to its
+  access policy. The printer's HTTP server receives requests from the local proxy.
+
+Enable [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates) in the
+Tailscale admin console before turning on HTTPS here. The certificate name appears in public
+certificate transparency logs. If Serve or Funnel already uses port 443, the plugin leaves that
+configuration in place. Turning off the plugin's HTTPS option ends its Serve session.
+
 ## Changing your auth key
 
 Edit the auth key in the Config tab and apply it: no reinstall needed. The daemon re-renders this
@@ -85,7 +109,7 @@ no glibc dependency at all, so unlike the ZeroTier plugin there is no glibc-comp
 
 Tailscale runs over the kernel `tailscale0` TUN interface backed by `tun-module`'s `/dev/net/tun`,
 confirmed end to end on real hardware: the interface comes up with a tailnet (`100.64.0.0/10`) IP and
-the printer joins the tailnet as `bespok3d-printer`. An earlier device-verify hit a `TUNSETIFF`
+the printer joins the tailnet. An earlier device-verify hit a `TUNSETIFF`
 failure that traced to a wrong-commit `tun.ko` (vermagic matched but the module was still broken);
 that was fixed in the `tun-module` base, not here. If the kernel-TUN path is ever unavailable on a
 given board, `tailscaled` also supports `--tun=userspace-networking` as a fallback.

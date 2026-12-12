@@ -32,14 +32,44 @@ while :; do sleep 1; done
 EOF
 chmod +x "$WORK/tailscaled"
 
-# A stub standing in for tailscale (the CLI): records the args it was called with, so the test can
-# check the join call used the right socket and auth key. Fails on purpose when
-# tailscale-should-fail exists, to exercise ts-run's behavior when a real join is rejected.
+# The CLI stub records calls and simulates connection and access failures.
 cat > "$WORK/tailscale" <<'EOF'
 #!/bin/sh
-echo "$*" > "$(dirname "$0")/tailscale-invoked"
-[ -f "$(dirname "$0")/tailscale-should-fail" ] && exit 1
-exit 0
+TEST_DIR="$(dirname "$0")"
+# The socket flag comes first, followed by the command and any subcommand.
+case "$2:$3" in
+  up:*)
+    echo "$*" > "$TEST_DIR/tailscale-invoked"
+    [ ! -f "$TEST_DIR/tailscale-should-fail" ]
+    ;;
+  status:*)
+    : > "$TEST_DIR/tailscale-status-checked"
+    if [ -f "$TEST_DIR/tailscale-offline" ]; then
+      printf '%s\n' '{"BackendState": "Starting"}'
+    elif [ -f "$TEST_DIR/tailscale-no-certs" ]; then
+      printf '%s\n' '{"BackendState": "Running", "CertDomains": null}'
+    else
+      printf '%s\n' '{"BackendState": "Running",' ' "CertDomains": [' '  "printer.example.ts.net"' ' ]}'
+    fi
+    ;;
+  set:*)
+    echo "$*" > "$TEST_DIR/tailscale-set-invoked"
+    [ ! -f "$TEST_DIR/tailscale-deny-ssh" ]
+    ;;
+  serve:status)
+    if [ -f "$TEST_DIR/tailscale-port-used" ]; then
+      printf '%s\n' '{"TCP": {"443": {"HTTPS": true}}}'
+    else
+      printf '%s\n' '{}'
+    fi
+    ;;
+  serve:*)
+    echo "$*" > "$TEST_DIR/tailscale-serve-invoked"
+    trap 'echo "stopped" > "$TEST_DIR/tailscale-serve-stopped"; exit 0' TERM
+    while :; do sleep 1; done
+    ;;
+  *) exit 1 ;;
+esac
 EOF
 chmod +x "$WORK/tailscale"
 
@@ -93,6 +123,8 @@ grep -q -- "--socket=$HOME_DIR/tailscaled.sock" "$WORK/tailscale-invoked" \
   || fail "tailscale up was not called with the expected socket path"
 grep -q -- "--auth-key=tskey-auth-testonly-000000000000" "$WORK/tailscale-invoked" \
   || fail "tailscale up was not called with the key read from its rendered file"
+grep -q -- "--hostname=bespok3d-printer --ssh=false" "$WORK/tailscale-invoked" \
+  || fail "the legacy settings must keep the default hostname and SSH off"
 [ -f "$WORK/tailscaled-pid" ] || fail "tailscaled was never started"
 # ts-run records the join only after `tailscale up` returns, which can land after the stub's own
 # record above, so wait for it instead of checking it once.
@@ -162,5 +194,72 @@ wait_for "$WORK/tailscaled-pid"
 kill -KILL "$(cat "$WORK/tailscaled-pid")"
 wait "$RUN_PID" 2>/dev/null || true
 [ -f "$WORK/cleanup-invoked" ] || fail "tailscaled --cleanup was not invoked after tailscaled self-crashed"
+
+# 6. Settings are per printer and apply after a saved login recovers from a slow boot. An SSH
+# policy denial must leave the tailnet connected and still allow HTTPS to start.
+rm -f "$WORK/tailscale-invoked"
+printf '%s\n' 'workshop-printer' > "$WORK/hostname"
+printf '%s\n' 'on' > "$WORK/ssh"
+printf '%s\n' 'on' > "$WORK/https"
+: > "$WORK/tailscale-should-fail"
+: > "$WORK/tailscale-offline"
+: > "$WORK/tailscale-deny-ssh"
+"$WORK/ts-run" "$HOME_DIR" "$KEY_FILE" 2>"$WORK/access-log" &
+RUN_PID=$!
+wait_for "$WORK/tailscale-status-checked"
+grep -q -- "--hostname=workshop-printer" "$WORK/tailscale-invoked" \
+  || fail "the configured hostname did not reach tailscale up"
+[ ! -e "$WORK/tailscale-set-invoked" ] || fail "SSH was configured before Tailscale connected"
+[ ! -e "$WORK/tailscale-serve-invoked" ] || fail "HTTPS was configured before Tailscale connected"
+rm -f "$WORK/tailscale-offline"
+wait_for "$WORK/tailscale-serve-invoked"
+grep -qx -- "--socket=$HOME_DIR/tailscaled.sock set --ssh" "$WORK/tailscale-set-invoked" \
+  || fail "the SSH toggle did not configure the plugin's tailscaled"
+grep -q 'could not enable Tailscale SSH' "$WORK/access-log" || fail "SSH policy denial was not logged"
+grep -qx -- "--socket=$HOME_DIR/tailscaled.sock serve --https=443 http://127.0.0.1:80" \
+  "$WORK/tailscale-serve-invoked" || fail "HTTPS did not start a foreground proxy to the web interface"
+kill -TERM "$RUN_PID"
+wait "$RUN_PID"
+wait_for "$WORK/tailscale-serve-stopped"
+rm -f "$WORK/tailscale-should-fail" "$WORK/tailscale-deny-ssh" "$WORK/tailscale-serve-invoked"
+
+# 7. Reapplying with both features disabled must stop publishing the plugin's HTTPS route and
+# clear the SSH preference. A malformed hostname falls back without losing the connection.
+rm -f "$WORK/tailscale-invoked" "$WORK/tailscale-set-invoked" "$WORK/tailscale-status-checked"
+printf '%s\n' 'invalid.example' > "$WORK/hostname"
+printf '%s\n' 'off' > "$WORK/ssh"
+printf '%s\n' 'off' > "$WORK/https"
+"$WORK/ts-run" "$HOME_DIR" "$KEY_FILE" 2>"$WORK/access-log" &
+RUN_PID=$!
+wait_for "$WORK/tailscale-invoked"
+grep -q -- "--hostname=bespok3d-printer --ssh=false" "$WORK/tailscale-invoked" \
+  || fail "turning off SSH or falling back from a malformed hostname failed"
+kill -TERM "$RUN_PID"
+wait "$RUN_PID"
+[ ! -e "$WORK/tailscale-status-checked" ] || fail "turned-off settings still started the access worker"
+
+# 8. A missing certificate setting or an existing Serve/Funnel listener prevents HTTPS without
+# making the Tailscale service unavailable.
+printf '%s\n' 'on' > "$WORK/https"
+for HTTPS_BLOCKER in no-certs port-used; do
+  : > "$WORK/tailscale-$HTTPS_BLOCKER"
+  "$WORK/ts-run" "$HOME_DIR" "$KEY_FILE" 2>"$WORK/access-log" &
+  RUN_PID=$!
+  case "$HTTPS_BLOCKER" in
+    no-certs) EXPECTED_LOG='HTTPS requires MagicDNS and HTTPS certificates' ;;
+    port-used) EXPECTED_LOG='port 443 is already configured' ;;
+  esac
+  TRIES=0
+  until grep -q -- "$EXPECTED_LOG" "$WORK/access-log"; do
+    TRIES=$((TRIES + 1))
+    [ "$TRIES" -lt 50 ] || fail "HTTPS did not report $HTTPS_BLOCKER"
+    sleep 0.2
+  done
+  kill -0 "$RUN_PID" || fail "an HTTPS setup failure stopped the Tailscale service"
+  [ ! -e "$WORK/tailscale-serve-invoked" ] || fail "HTTPS started with $HTTPS_BLOCKER"
+  kill -TERM "$RUN_PID"
+  wait "$RUN_PID"
+  rm -f "$WORK/tailscale-$HTTPS_BLOCKER"
+done
 
 echo "All ts-run tests passed."

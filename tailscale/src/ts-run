@@ -30,6 +30,7 @@ set -e
 
 DATA_DIR="$1"
 AUTHKEY_FILE="$2"
+SETTINGS_DIR="$(dirname "$AUTHKEY_FILE")"
 BIN_DIR="$(cd "$(dirname "$0")" && pwd)"
 STATE_FILE="$DATA_DIR/tailscaled.state"
 SOCKET_FILE="$DATA_DIR/tailscaled.sock"
@@ -55,6 +56,60 @@ case "$AUTHKEY" in
   *) echo "ts-run: TS_AUTHKEY must start with tskey-auth-, got: $AUTHKEY" >&2; exit 1 ;;
 esac
 
+read_setting() {
+  if [ -f "$SETTINGS_DIR/$1" ]; then
+    cat "$SETTINGS_DIR/$1"
+  fi
+}
+
+TAILSCALE_HOSTNAME="$(read_setting hostname)"
+DEFAULT_HOSTNAME=bespok3d-printer
+TAILSCALE_HOSTNAME="${TAILSCALE_HOSTNAME:-$DEFAULT_HOSTNAME}"
+TAILSCALE_SSH="$(read_setting ssh)"
+TAILSCALE_HTTPS="$(read_setting https)"
+case "$TAILSCALE_HOSTNAME" in
+  *[!abcdefghijklmnopqrstuvwxyz0123456789-]*|-*|*-)
+    echo "ts-run: invalid Tailscale hostname, using $DEFAULT_HOSTNAME" >&2
+    TAILSCALE_HOSTNAME="$DEFAULT_HOSTNAME"
+    ;;
+esac
+if [ "${#TAILSCALE_HOSTNAME}" -gt 63 ]; then
+  echo "ts-run: Tailscale hostname is too long, using $DEFAULT_HOSTNAME" >&2
+  TAILSCALE_HOSTNAME="$DEFAULT_HOSTNAME"
+fi
+
+tailscale_cli() {
+  "$BIN_DIR/tailscale" --socket="$SOCKET_FILE" "$@"
+}
+
+configure_access() {
+  # The saved login can reconnect after 'up' times out during a slow boot. Wait for its netmap
+  # before applying SSH policy or checking whether certificates are available.
+  until node_status="$(tailscale_cli status --json --peers=false 2>/dev/null)" &&
+    printf '%s\n' "$node_status" | grep -Eq '"BackendState":[[:space:]]*"Running"'; do
+    sleep 2
+  done
+
+  if [ "$TAILSCALE_SSH" = on ] && ! tailscale_cli set --ssh; then
+    echo 'ts-run: could not enable Tailscale SSH' >&2
+  fi
+  [ "$TAILSCALE_HTTPS" = on ] || return 0
+
+  if ! printf '%s\n' "$node_status" | grep -Eq '"CertDomains":[[:space:]]*\[[[:space:]]*$'; then
+    echo 'ts-run: HTTPS requires MagicDNS and HTTPS certificates in the Tailscale admin console' >&2
+    return 1
+  fi
+
+  serve_status="$(tailscale_cli serve status --json)" || return 1
+  if printf '%s\n' "$serve_status" | grep -Eq '"([^"]+:)?443"[[:space:]]*:'; then
+    echo 'ts-run: port 443 is already configured in Tailscale Serve or Funnel' >&2
+    return 1
+  fi
+
+  # Run Serve in the foreground so the handler expires when this client exits.
+  exec "$BIN_DIR/tailscale" --socket="$SOCKET_FILE" serve --https=443 http://127.0.0.1:80 </dev/null
+}
+
 mkdir -p "$DATA_DIR"
 # A stale socket left by a previous crashed tailscaled would otherwise make the readiness wait
 # below pass immediately against a dead socket, before the new tailscaled has created its own.
@@ -62,22 +117,20 @@ rm -f "$SOCKET_FILE"
 
 "$BIN_DIR/tailscaled" --state="$STATE_FILE" --socket="$SOCKET_FILE" --tun=tailscale0 &
 TAILSCALED_PID=$!
+ACCESS_PID=
 
-# Registered on BOTH EXIT and TERM/INT so teardown is unconditional. EXIT alone would miss a
-# deliberate stop signal (the shell resumes rather than exiting if a signal trap does not itself
-# call exit); TERM/INT alone would miss `set -e` aborting the script when `tailscale up` or the
-# readiness wait below fails, which would otherwise leave tailscaled backgrounded with nothing left
-# to track or clean it up. Tears down the same way tailscaled's own systemd unit does
-# (ExecStopPost=tailscaled --cleanup, confirmed from the real unit file shipped in the upstream
-# release tarball): without it, a stopped service can leave stale netfilter rules or routes behind,
-# unlike zerotier-one which needs no such step.
+# Stop the access worker before tailscaled. Use the same netfilter and route cleanup as the
+# upstream systemd unit, including on a failed join.
 cleanup() {
-  kill "$TAILSCALED_PID" 2>/dev/null || true
-  wait "$TAILSCALED_PID" 2>/dev/null || true
+  for child_pid in "$ACCESS_PID" "$TAILSCALED_PID"; do
+    [ -n "$child_pid" ] || continue
+    kill "$child_pid" 2>/dev/null || true
+    wait "$child_pid" 2>/dev/null || true
+  done
   "$BIN_DIR/tailscaled" --cleanup 2>/dev/null || true
 }
 trap cleanup EXIT
-trap 'cleanup; exit 0' TERM INT
+trap 'exit 0' TERM INT
 
 tries=0
 while [ ! -e "$SOCKET_FILE" ]; do
@@ -100,13 +153,19 @@ done
 # state"), and tailscaled keeps the saved login in its state file, so it connects on its own once the
 # network is up: for that printer a failed join is logged and the wrapper keeps tracking tailscaled.
 # A first join that fails is still fatal, as before: there is no saved login to reconnect with.
-if "$BIN_DIR/tailscale" --socket="$SOCKET_FILE" up --auth-key="$AUTHKEY" --accept-dns=false --hostname=bespok3d-printer --timeout=15s; then
+if tailscale_cli up --auth-key="$AUTHKEY" --accept-dns=false \
+  --hostname="$TAILSCALE_HOSTNAME" --ssh=false --timeout=15s; then
   : > "$JOINED_MARKER"
 elif [ -f "$JOINED_MARKER" ]; then
   echo "ts-run: tailscale up did not finish (no network yet?); keeping tailscaled, which reconnects with its saved login" >&2
 else
   echo "ts-run: tailscale up failed on the first join" >&2
   exit 1
+fi
+
+if [ "$TAILSCALE_SSH" = on ] || [ "$TAILSCALE_HTTPS" = on ]; then
+  configure_access &
+  ACCESS_PID=$!
 fi
 
 wait "$TAILSCALED_PID"
