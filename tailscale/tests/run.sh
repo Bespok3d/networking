@@ -136,18 +136,21 @@ wait "$RUN_PID" 2>/dev/null || true
 [ -f "$WORK/cleanup-invoked" ] || fail "tailscaled --cleanup was not invoked on stop"
 [ -e "$HOME_DIR/tailscaled.sock" ] && fail "tailscaled socket was not removed on stop"
 
-# 3b. Changing the key THE WAY A RECONFIGURE DOES: the daemon re-renders the SAME key file with a new
-# value and restarts the service. The next start must join with the NEW key, not the old one. This is
-# the whole point of reading the key from a file instead of a baked-in argv value.
+# 3b. Reconfiguring re-renders the settings files and restarts the service. The next start uses
+# the rotated key and preserves the configured hostname's case.
 rm -f "$WORK/tailscale-invoked" "$WORK/cleanup-invoked" "$WORK/tailscaled-pid"
 render_key "$KEY_FILE" "tskey-auth-rotated-111111111111"
+printf '%s\n' 'Workshop' > "$WORK/hostname"
 "$WORK/ts-run" "$HOME_DIR" "$KEY_FILE" &
 RUN_PID=$!
 wait_for "$WORK/tailscale-invoked"
-grep -q -- "--auth-key=tskey-auth-rotated-111111111111" "$WORK/tailscale-invoked" \
-  || fail "a re-rendered key file did not take effect on the next start"
 kill -TERM "$RUN_PID"
 wait "$RUN_PID" 2>/dev/null || true
+grep -q -- "--auth-key=tskey-auth-rotated-111111111111" "$WORK/tailscale-invoked" \
+  || fail "a re-rendered key file did not take effect on the next start"
+grep -Fq -- '--hostname=Workshop --ssh=false' "$WORK/tailscale-invoked" \
+  || fail "the configured uppercase hostname did not reach tailscale up"
+rm -f "$WORK/hostname"
 
 # 4. A rejected first join (tailscale up exits nonzero on a printer that never joined): under
 # `set -e` this must still run cleanup, not leave tailscaled orphaned. This is the failure mode a real
@@ -198,7 +201,7 @@ wait "$RUN_PID" 2>/dev/null || true
 # 6. Settings are per printer and apply after a saved login recovers from a slow boot. An SSH
 # policy denial must leave the tailnet connected and still allow HTTPS to start.
 rm -f "$WORK/tailscale-invoked"
-printf '%s\n' 'workshop-printer' > "$WORK/hostname"
+printf '%s\n' 'my.printer' > "$WORK/hostname"
 printf '%s\n' 'on' > "$WORK/ssh"
 printf '%s\n' 'on' > "$WORK/https"
 : > "$WORK/tailscale-should-fail"
@@ -207,8 +210,8 @@ printf '%s\n' 'on' > "$WORK/https"
 "$WORK/ts-run" "$HOME_DIR" "$KEY_FILE" 2>"$WORK/access-log" &
 RUN_PID=$!
 wait_for "$WORK/tailscale-status-checked"
-grep -q -- "--hostname=workshop-printer" "$WORK/tailscale-invoked" \
-  || fail "the configured hostname did not reach tailscale up"
+grep -Fq -- '--hostname=my.printer --ssh=false' "$WORK/tailscale-invoked" \
+  || fail "the configured dotted hostname did not reach tailscale up"
 [ ! -e "$WORK/tailscale-set-invoked" ] || fail "SSH was configured before Tailscale connected"
 [ ! -e "$WORK/tailscale-serve-invoked" ] || fail "HTTPS was configured before Tailscale connected"
 rm -f "$WORK/tailscale-offline"
@@ -226,7 +229,7 @@ rm -f "$WORK/tailscale-should-fail" "$WORK/tailscale-deny-ssh" "$WORK/tailscale-
 # 7. Reapplying with both features disabled must stop publishing the plugin's HTTPS route and
 # clear the SSH preference. A malformed hostname falls back without losing the connection.
 rm -f "$WORK/tailscale-invoked" "$WORK/tailscale-set-invoked" "$WORK/tailscale-status-checked"
-printf '%s\n' 'invalid.example' > "$WORK/hostname"
+printf '%s\n' 'invalid..example' > "$WORK/hostname"
 printf '%s\n' 'off' > "$WORK/ssh"
 printf '%s\n' 'off' > "$WORK/https"
 "$WORK/ts-run" "$HOME_DIR" "$KEY_FILE" 2>"$WORK/access-log" &

@@ -76,7 +76,7 @@
       "type": "text",
       "default": "bespok3d-printer",
       "placeholder": "bespok3d-printer",
-      "hint": "Use up to 63 lowercase letters, digits, and hyphens, starting and ending with a letter or digit. This changes MagicDNS for auto-generated machine names.",
+      "hint": "Use a DNS hostname such as Workshop or my.printer. This changes MagicDNS for auto-generated machine names.",
       "scope": "printer",
       "userEditable": true
     },

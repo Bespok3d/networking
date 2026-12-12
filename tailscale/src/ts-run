@@ -62,19 +62,30 @@ read_setting() {
   fi
 }
 
+# Match the DNS label rules used by Tailscale 1.98.8's hostname flag. The final dot in an
+# absolute name is optional and counts separately from the 253-character name limit.
+valid_tailscale_hostname() {
+  hostname_labels="${1%.}"
+  [ "${#hostname_labels}" -le 253 ] || return 1
+
+  while :; do
+    hostname_label="${hostname_labels%%.*}"
+    case "$hostname_label" in
+      ''|*[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-]*|-*|*-) return 1 ;;
+    esac
+    [ "${#hostname_label}" -le 63 ] || return 1
+    [ "$hostname_label" != "$hostname_labels" ] || return 0
+    hostname_labels="${hostname_labels#*.}"
+  done
+}
+
 TAILSCALE_HOSTNAME="$(read_setting hostname)"
 DEFAULT_HOSTNAME=bespok3d-printer
 TAILSCALE_HOSTNAME="${TAILSCALE_HOSTNAME:-$DEFAULT_HOSTNAME}"
 TAILSCALE_SSH="$(read_setting ssh)"
 TAILSCALE_HTTPS="$(read_setting https)"
-case "$TAILSCALE_HOSTNAME" in
-  *[!abcdefghijklmnopqrstuvwxyz0123456789-]*|-*|*-)
-    echo "ts-run: invalid Tailscale hostname, using $DEFAULT_HOSTNAME" >&2
-    TAILSCALE_HOSTNAME="$DEFAULT_HOSTNAME"
-    ;;
-esac
-if [ "${#TAILSCALE_HOSTNAME}" -gt 63 ]; then
-  echo "ts-run: Tailscale hostname is too long, using $DEFAULT_HOSTNAME" >&2
+if ! valid_tailscale_hostname "$TAILSCALE_HOSTNAME"; then
+  echo "ts-run: invalid Tailscale hostname, using $DEFAULT_HOSTNAME" >&2
   TAILSCALE_HOSTNAME="$DEFAULT_HOSTNAME"
 fi
 
