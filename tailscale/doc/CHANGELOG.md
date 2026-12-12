@@ -3,8 +3,10 @@
 ## 0.1.4 (2026-12-09)
 
 Set the printer's Tailscale hostname and optionally enable Tailscale SSH or HTTPS from the
-Config tab. The hostname accepts uppercase letters and dot-separated names. HTTPS uses Tailscale
-Serve to publish the printer's web UI and Moonraker API on the tailnet.
+Config tab. With app 0.7.8 or later, the hostname starts from the printer's name in the app,
+like `unu1-printer` for a printer called unU1, and the field shows the final name as soon as you
+leave it; an older app shows `bespok3d-printer` and passes what you type as entered. HTTPS uses
+Tailscale Serve to publish the printer's web UI and Moonraker API on the tailnet.
 
 ## 0.1.3 (2026-10-27)
 

@@ -73,10 +73,12 @@
     {
       "key": "TS_HOSTNAME",
       "label": "Tailscale hostname",
-      "type": "text",
+      "type": "hostname",
       "default": "bespok3d-printer",
+      "defaultFrom": "printer-name",
+      "defaultSuffix": "-printer",
       "placeholder": "bespok3d-printer",
-      "hint": "Use a DNS hostname such as Workshop or my.printer. This changes MagicDNS for auto-generated machine names.",
+      "hint": "The printer's name on your tailnet. It starts from the printer's name in the app and shows the final name when you leave the field. This changes MagicDNS for auto-generated machine names.",
       "scope": "printer",
       "userEditable": true
     },

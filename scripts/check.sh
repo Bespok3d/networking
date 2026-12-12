@@ -32,6 +32,8 @@ run_check "zt-run"  sh "$REPO_ROOT/zerotier/tests/run.sh"
 # A script, not a pytest module: it merges a stock [authorization] block with the shipped include
 # and asserts the tailnet range is added without dropping a stock one.
 run_check "moonraker trust"  "$B3D_PY" "$REPO_ROOT/tailscale/tests/test_moonraker_trust.py"
+# The hostname setting must keep the keys that make the app start it from the printer's name.
+run_check "hostname setting"  "$B3D_PY" "$REPO_ROOT/tailscale/tests/test_manifest_hostname.py"
 
 release_trigger_check "$REPO_ROOT"
 manifest_origin_check "$REPO_ROOT"

@@ -66,10 +66,12 @@ or API key instead; that path keeps working regardless.
 Set these options in the plugin's **Config** tab and apply them to restart Tailscale. They are
 stored per printer. SSH and HTTPS are off by default.
 
-- **Tailscale hostname** defaults to `bespok3d-printer`. Names like `Workshop` and `my.printer`
-  are passed to Tailscale as entered. Each dot-separated label can contain up to 63 ASCII letters,
-  digits, and hyphens, with a letter or digit at each end. The full name can have up to 253
-  characters, plus an optional trailing dot. An empty or invalid value falls back to the default.
+- **Tailscale hostname** starts from the printer's name in the app plus `-printer`, in the form
+  Tailscale uses: a printer called `unU1` gets `unu1-printer`. You can change it. When you leave
+  the field, the app shows the final name: lowercase letters, digits and hyphens, up to 63, so
+  `Workshop U1` becomes `workshop-u1`. A name with nothing usable in it empties the field, and
+  an empty field falls back to `bespok3d-printer`. An app older than 0.7.8 shows `bespok3d-printer` and passes
+  what you type as entered; an empty or invalid value then falls back to `bespok3d-printer`.
   Tailscale derives the MagicDNS machine name from this hostname when auto-generation is enabled
   in the admin console. A name assigned manually there takes precedence.
 - **Tailscale SSH** runs Tailscale's own SSH server on the printer's tailnet IP. Your
