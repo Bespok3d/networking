@@ -113,3 +113,6 @@ until someone does.
 - The maintainer owns git history and releases; submit changes as a pull request against `dev`.
 - Never SSH-mutate or reconfigure a live printer without explicit authorization; a serial port on a
   printer may be a live Klipper MCU link. Read-only diagnosis is fine.
+
+Questions while contributing? Ask on the [Bespok3d Discord](https://discord.gg/ErHMzNCHrE).
+Botspok3d there knows all the docs and answers questions.
