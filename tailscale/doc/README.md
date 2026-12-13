@@ -36,7 +36,7 @@ traffic.
   TUN interface.
 - `tailscale`, Tailscale's CLI, joins the tailnet and applies optional SSH and HTTPS settings.
 - `ts-run`, a small wrapper this plugin ships: it starts `tailscaled`, waits for its control
-  socket, then runs `tailscale up --auth-key=...` once to join, then tracks `tailscaled` so the
+  socket, then runs `tailscale up` once to join, then tracks `tailscaled` so the
   printer's service supervisor can stop it cleanly (and clean up its netfilter state on stop, the
   same step `tailscaled`'s own systemd unit runs via `ExecStopPost`). If the join times out on a
   printer that has joined before (at boot, say, before the Wi-Fi connects), `ts-run` keeps
@@ -96,6 +96,13 @@ plugin's `authkey` file from the new `TS_AUTHKEY` and restarts the service, and 
 key from that file on every start (it is not baked into the init script as a fixed argument), so the
 next start runs `tailscale up` with the new key. A reusable key change takes effect without touching
 the printer's tailnet identity (the node keeps its place in your tailnet).
+
+## Where your auth key lives
+
+The key stays in the plugin's `authkey` file on the printer. `ts-run` gives Tailscale the path of
+that file (`--auth-key=file:...`), so the key is never part of a command line, and no message in the
+service log prints it, not even when the key is refused as malformed. With app 0.7.8 or later the
+Config tab hides the key as you type it.
 
 ## Uninstalling
 

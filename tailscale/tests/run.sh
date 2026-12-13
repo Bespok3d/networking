@@ -32,14 +32,23 @@ while :; do sleep 1; done
 EOF
 chmod +x "$WORK/tailscaled"
 
-# The CLI stub records calls and simulates connection and access failures.
+# The CLI stub records calls and simulates connection and access failures. Like the real CLI, it
+# reads the key from the file a "file:" value names, and records what it read.
 cat > "$WORK/tailscale" <<'EOF'
 #!/bin/sh
 TEST_DIR="$(dirname "$0")"
+record_key_read() {
+  case "$1" in
+    --auth-key=file:*) cat "${1#--auth-key=file:}" > "$TEST_DIR/tailscale-key-read" ;;
+  esac
+}
 # The socket flag comes first, followed by the command and any subcommand.
 case "$2:$3" in
   up:*)
-    echo "$*" > "$TEST_DIR/tailscale-invoked"
+    for arg in "$@"; do record_key_read "$arg"; done
+    # Renamed into place, so a test waiting for this record never reads it half written.
+    echo "$*" > "$TEST_DIR/tailscale-invoked.writing"
+    mv "$TEST_DIR/tailscale-invoked.writing" "$TEST_DIR/tailscale-invoked"
     [ ! -f "$TEST_DIR/tailscale-should-fail" ]
     ;;
   status:*)
@@ -86,21 +95,27 @@ wait_for() {
   done
 }
 
-# 1. A malformed auth key (no tskey-auth- prefix) must be rejected before tailscaled ever starts.
+# 1. A malformed auth key (no tskey-auth- prefix) must be rejected before tailscaled ever starts, and
+# the refusal must not print it: a mistyped key is still most of a real one, and the service log is
+# readable by every user on the printer.
 BAD_HOME="$WORK/home-bad"
 BAD_KEY="$WORK/key-bad"
 render_key "$BAD_KEY" "not-a-real-key"
-if "$WORK/ts-run" "$BAD_HOME" "$BAD_KEY" 2>/dev/null; then
+if "$WORK/ts-run" "$BAD_HOME" "$BAD_KEY" 2>"$WORK/refusal-log"; then
   fail "ts-run accepted a malformed auth key instead of rejecting it"
 fi
 [ -e "$BAD_HOME" ] && fail "ts-run touched the data dir before validating the auth key"
+grep -q 'must start with tskey-auth-' "$WORK/refusal-log" || fail "a malformed auth key was not explained"
+grep -q 'not-a-real-key' "$WORK/refusal-log" && fail "ts-run printed the rejected auth key into its log"
 
-# 2. An auth key with embedded whitespace (a plausible copy-paste artifact) must be rejected too.
+# 2. An auth key with embedded whitespace (a plausible copy-paste artifact) must be rejected too,
+# again without printing it.
 WS_KEY="$WORK/key-ws"
 render_key "$WS_KEY" "tskey-auth-has space"
-if "$WORK/ts-run" "$WORK/home-whitespace" "$WS_KEY" 2>/dev/null; then
+if "$WORK/ts-run" "$WORK/home-whitespace" "$WS_KEY" 2>"$WORK/refusal-log"; then
   fail "ts-run accepted an auth key containing whitespace instead of rejecting it"
 fi
+grep -q 'tskey-auth-has' "$WORK/refusal-log" && fail "ts-run printed the rejected auth key into its log"
 
 # 2b. A missing key file (an unconfigured or half-installed plugin) must fail with a clear error
 # rather than start tailscaled with an empty key.
@@ -109,8 +124,8 @@ if "$WORK/ts-run" "$WORK/home-missing" "$WORK/key-does-not-exist" 2>/dev/null; t
 fi
 
 # 3. A well-formed key rendered into its file: tailscaled starts, the socket appears, tailscale up is
-# invoked with the right socket and the key READ FROM THE FILE (the reconfigure-friendly path, not a
-# baked-in argv value), then stopping ts-run tears both down.
+# invoked with the right socket and told to read the key FROM THE FILE (the reconfigure-friendly path,
+# and the one that keeps the key off every command line), then stopping ts-run tears both down.
 HOME_DIR="$WORK/home1"
 KEY_FILE="$WORK/authkey"
 render_key "$KEY_FILE" "tskey-auth-testonly-000000000000"
@@ -121,8 +136,12 @@ wait_for "$WORK/tailscale-invoked"
 
 grep -q -- "--socket=$HOME_DIR/tailscaled.sock" "$WORK/tailscale-invoked" \
   || fail "tailscale up was not called with the expected socket path"
-grep -q -- "--auth-key=tskey-auth-testonly-000000000000" "$WORK/tailscale-invoked" \
-  || fail "tailscale up was not called with the key read from its rendered file"
+grep -Fq -- "--auth-key=file:$KEY_FILE " "$WORK/tailscale-invoked" \
+  || fail "tailscale up was not pointed at the rendered key file"
+grep -q 'tskey-auth-testonly-000000000000' "$WORK/tailscale-invoked" \
+  && fail "the auth key was passed on the tailscale command line"
+grep -qx 'tskey-auth-testonly-000000000000' "$WORK/tailscale-key-read" \
+  || fail "the key file handed to tailscale up does not hold the rendered key"
 grep -q -- "--hostname=bespok3d-printer --ssh=false" "$WORK/tailscale-invoked" \
   || fail "the legacy settings must keep the default hostname and SSH off"
 [ -f "$WORK/tailscaled-pid" ] || fail "tailscaled was never started"
@@ -138,7 +157,7 @@ wait "$RUN_PID" 2>/dev/null || true
 
 # 3b. Reconfiguring re-renders the settings files and restarts the service. The next start uses
 # the rotated key and preserves the configured hostname's case.
-rm -f "$WORK/tailscale-invoked" "$WORK/cleanup-invoked" "$WORK/tailscaled-pid"
+rm -f "$WORK/tailscale-invoked" "$WORK/tailscale-key-read" "$WORK/cleanup-invoked" "$WORK/tailscaled-pid"
 render_key "$KEY_FILE" "tskey-auth-rotated-111111111111"
 printf '%s\n' 'Workshop' > "$WORK/hostname"
 "$WORK/ts-run" "$HOME_DIR" "$KEY_FILE" &
@@ -146,7 +165,7 @@ RUN_PID=$!
 wait_for "$WORK/tailscale-invoked"
 kill -TERM "$RUN_PID"
 wait "$RUN_PID" 2>/dev/null || true
-grep -q -- "--auth-key=tskey-auth-rotated-111111111111" "$WORK/tailscale-invoked" \
+grep -qx 'tskey-auth-rotated-111111111111' "$WORK/tailscale-key-read" \
   || fail "a re-rendered key file did not take effect on the next start"
 grep -Fq -- '--hostname=Workshop --ssh=false' "$WORK/tailscale-invoked" \
   || fail "the configured uppercase hostname did not reach tailscale up"

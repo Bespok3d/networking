@@ -8,6 +8,10 @@ like `unu1-printer` for a printer called unU1, and the field shows the final nam
 leave it; an older app shows `bespok3d-printer` and passes what you type as entered. HTTPS uses
 Tailscale Serve to publish the printer's web UI and Moonraker API on the tailnet.
 
+Your auth key is better protected on the printer. It is no longer visible in the list of running
+programs while Tailscale joins, and a mistyped key is no longer written into the log. With app 0.7.8
+or later the Config tab hides the key as you type it.
+
 ## 0.1.3 (2026-10-27)
 
 Tailscale now comes back after a reboot even when the Wi-Fi is slow to connect. Before, the printer

@@ -64,6 +64,7 @@
       "key": "TS_AUTHKEY",
       "label": "Tailscale auth key",
       "type": "text",
+      "secret": true,
       "placeholder": "tskey-auth-...",
       "hint": "From your tailnet's admin console (login.tailscale.com/admin/settings/keys, then Generate auth key; a brand-new account lands on an 'add a device' wizard first, open the keys page directly). Turn on Reusable: a reusable key lets you reinstall without generating a new one, and one reusable key can join several printers (each appears as its own device). Bring your own account; Bespok3d hosts nothing.",
       "required": true,

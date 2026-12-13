@@ -11,16 +11,21 @@
 # reads the new value. An argv value would be frozen into the generated init script at install time
 # and a reconfigure could never change it.
 #
+# The key is a secret, so it never leaves that file: this wrapper hands the Tailscale CLI the file's
+# path (`--auth-key=file:<authkey-file>`, which the CLI reads itself), because a command line is
+# readable by every user on the printer (`ps`, /proc/<pid>/cmdline), and no message here prints it,
+# because the service log is readable the same way.
+#
 # Unlike zerotier-one (a single binary that dispatches on argv/flags and can be exec'd directly in
 # zt-run's place), Tailscale ships two real binaries: tailscaled (the long-running backend) and
 # tailscale (a one-shot CLI that must run AFTER tailscaled is already listening on its socket).
 # There is no join-by-marker-file shortcut here (confirmed against the real tailscaled/tailscale
 # source, cmd/tailscaled/tailscaled.go and cmd/tailscale/cli/up.go: authentication is always a
 # `tailscale up --auth-key=...` call against a running daemon, never a file tailscaled itself
-# reads at startup). So this wrapper backgrounds tailscaled, runs the join, then waits on it,
-# forwarding stop signals so both start and stop track the real backend: the same intent as
-# Tailscale's own official container wrapper (containerboot), which does the same start-then-join
-# sequence in Go instead of shell.
+# reads at startup; the CLI's own "file:" form of that flag is what keeps the key off argv). So this
+# wrapper backgrounds tailscaled, runs the join, then waits on it, forwarding stop signals so both
+# start and stop track the real backend: the same intent as Tailscale's own official container
+# wrapper (containerboot), which does the same start-then-join sequence in Go instead of shell.
 #
 # Calling `tailscale up` again with the same auth key on every service start is intentional, not a
 # workaround: Tailscale's own containerboot defaults to re-running `up` on every start (its
@@ -43,7 +48,8 @@ if [ ! -f "$AUTHKEY_FILE" ]; then
   exit 1
 fi
 # The rendered file holds exactly the auth key; command substitution strips the template's trailing
-# newline, so the value reaches the format check below clean.
+# newline, so the value reaches the format check below clean. The value is read here only for that
+# check: the join reads the file itself.
 AUTHKEY="$(cat "$AUTHKEY_FILE")"
 
 # A real Tailscale auth key always starts with "tskey-auth-" (confirmed against the actual
@@ -53,7 +59,7 @@ AUTHKEY="$(cat "$AUTHKEY_FILE")"
 case "$AUTHKEY" in
   *[[:space:]]*) echo "ts-run: TS_AUTHKEY must not contain whitespace" >&2; exit 1 ;;
   tskey-auth-*) ;;
-  *) echo "ts-run: TS_AUTHKEY must start with tskey-auth-, got: $AUTHKEY" >&2; exit 1 ;;
+  *) echo "ts-run: TS_AUTHKEY must start with tskey-auth-" >&2; exit 1 ;;
 esac
 
 read_setting() {
@@ -164,7 +170,10 @@ done
 # state"), and tailscaled keeps the saved login in its state file, so it connects on its own once the
 # network is up: for that printer a failed join is logged and the wrapper keeps tracking tailscaled.
 # A first join that fails is still fatal, as before: there is no saved login to reconnect with.
-if tailscale_cli up --auth-key="$AUTHKEY" --accept-dns=false \
+#
+# "file:" makes the CLI read the key from the file (up.go, resolveValueFromFile, which also trims the
+# trailing newline), so the key is never an argument of this process or the CLI's.
+if tailscale_cli up --auth-key="file:$AUTHKEY_FILE" --accept-dns=false \
   --hostname="$TAILSCALE_HOSTNAME" --ssh=false --timeout=15s; then
   : > "$JOINED_MARKER"
 elif [ -f "$JOINED_MARKER" ]; then
